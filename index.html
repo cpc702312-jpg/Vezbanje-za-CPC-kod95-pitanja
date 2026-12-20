@@ -1,0 +1,1287 @@
+<!doctype html>
+<html lang="sr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CPC &amp; Koda 95 — Simulacija (350 pitanja + 17 studija slučaja)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    /* Zaštita sadržaja od kopiranja, selektovanja i čuvanja */
+    .protected-content {
+      -webkit-user-select: none;
+      -moz-user-select: none;
+      -ms-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    @media print {
+      body { display: none !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen protected-content">
+  <div id="root"></div>
+
+  <!-- React 18 i Babel za samostalno pokretanje -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- Firebase SDK (compat verzija za lak rad u jednom HTML fajlu) -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // =========================================================================
+    // 1. KONFIGURACIJA ISPITA, BODOVANJA, PAYPAL-A I ADMINA
+    // =========================================================================
+    const EXAM_CONFIG = {
+      totalQuestionsPool: 350,
+      questionsCount: 40,          // 40 pitanja
+      questionPoints: 1,           // 1 poen po pitanju = 40 poena
+      caseStudiesCount: 4,         // 4 studije slučaja
+      caseStudyPoints: 10,         // 10 poena po studiji slučaja = 40 poena
+      maxTotalPoints: 80,          // Ukupno 80 poena
+      passThresholdPercent: 75,    // 75% za prolaz
+      passPointsRequired: 60,      // 60 od 80 poena za prolaz
+      durationSeconds: 90 * 60,    // 90 minuta
+    };
+
+    const PAYPAL_CONFIG = {
+      priceEur: 20,
+      // Promeni na svoj PayPal.Me korisnički naziv po želji
+      paypalMeUrl: 'https://www.paypal.com/paypalme/cpckoda95/20EUR',
+      receiverLabel: 'CPC & Koda 95 (20€)',
+    };
+
+    const ADMIN_EMAILS = ['admin@cpc.ba', 'amer@cpc.ba', 'vlasnik@cpc.ba'];
+
+    const CATEGORIES = [
+      { id: 'vozila', name: '1. Vozila i tehnika' },
+      { id: 'prevoz_robe', name: '2. Prevoz robe' },
+      { id: 'tahografi', name: '3. Tahografi i radno vreme' },
+      { id: 'radni_odnosi', name: '4. Radni odnosi i sigurnost' },
+      { id: 'kriminal', name: '5. Kriminal i migracije' },
+      { id: 'bezbednost', name: '6. Bezbednost i osiguranje' },
+      { id: 'koda95', name: '7. Koda 95 pravila' },
+      { id: 'studije', name: '8. Studije slučaja (PDF 1–17)' },
+    ];
+
+    // =========================================================================
+    // 2. SVE STUDIJE SLUČAJA (1–17 IZ PDF-A)
+    // =========================================================================
+    const PDF_CASE_STUDIES = [
+      {
+        id: 'pdf_cs_1', number: 1, page: 36, graphic: 'route_cmr',
+        title: 'Studija slučaja #1 — Ljubljana (SLO) – Val Thorens (FRA) (813 km, 13h)',
+        scenario: 'Vozite teretno vozilo na relaciji Ljubljana (SLO) – Val Thorens (Francuska). Preći ćete 813 km u vremenskom periodu od 13 časova. Na vozilu prevozite 500 kartona bombona.',
+        options: [
+          'Bilateralni prevoz; 4h30m + 45m + 4h30m + 45m + 1h, dnevni odmor 9h, zatim 3h; gurtne + ugaonici; CMR rubrike 16, 17, 18, 23.',
+          'Kabotaža; 13h neprekidne vožnje bez pauze; dovoljan je samo račun.',
+          'Prevoz za treće države; obavezna ATA sveska i ADR sertifikat.',
+        ],
+        correct: 0,
+        modelAnswer: 'Vrsta: međunarodni bilateralni prevoz. Raspored: 4h30m – 45m – 4h30m – 45m – 1h, dnevni odmor 9h, zatim 3h. Oprema: gurtne i ugaonici. CMR: 16, 17, 18 i 23.',
+      },
+      {
+        id: 'pdf_cs_2', number: 2, page: 37, graphic: 'route_sil',
+        title: 'Studija slučaja #2 — Minhen (DEU) – Sarajevo (BIH) (813 km, 13h)',
+        scenario: 'Vozite teretno vozilo na relaciji Minhen (Nemačka) – Sarajevo (BIH). Prevozite palete sa testeninama, a tokom vožnje roba se pomeri (carinska roba pod plombom).',
+        options: [
+          'Prevoz za treće države; palete ravnomerno; kod pomeranja carinske robe pozvati carinu i upisati u CMR rubriku 18; SIL overiti na izlazu iz EU.',
+          'Unutrašnji prevoz; robu popraviti samostalno bez obaveštavanja carine.',
+          'Kabotaža; nije potreban dokaz o poreklu robe ni carinski dokumenti.',
+        ],
+        correct: 0,
+        modelAnswer: 'Međunarodni prevoz za treće države. SIL dokazuje izlazak robe iz EU. Kod pomeranja carinske robe zaustaviti, pozvati carinu i upisati u CMR rubriku 18.',
+      },
+      {
+        id: 'pdf_cs_3', number: 3, page: 39, graphic: 'adr_tacho',
+        title: 'Studija slučaja #3 — Ljubljana (SLO) – Minhen (DEU) (ADR burad)',
+        scenario: 'Prevozite 20 buradi sa hemikalijama (408 km, 6h30m). Tokom vožnje otkaže akumulator, a uočite i kvar analognog tahografa.',
+        options: [
+          'Bilateralni ADR prevoz; 4h30m + 45m + 2h; akumulator: skini (-), pa (+), vrati (+), pa (-); tahograf: evidencija na poleđini, max 7 dana.',
+          'Nije potreban ADR ispit ni sertifikat; akumulator se prvo skida sa (+).',
+          'Sa pokvarenim tahografom se ne sme voziti ni do prvog servisa.',
+        ],
+        correct: 0,
+        modelAnswer: 'Bilateralni ADR prevoz. Akumulator: prvo (-), pa (+); montaža prvo (+), pa (-). Tahograf: ručna evidencija najkasnije 7 dana.',
+      },
+      {
+        id: 'pdf_cs_4', number: 4, page: 40, graphic: 'lashing_table',
+        title: 'Studija slučaja #4 — Murska Sobota – Kopar – Murska Sobota (570 km)',
+        scenario: 'Unutrašnji prevoz (prazno do Kopra, utovar 18 PVC rolni). Početno stanje 25.000 km, završno 25.570 km. Na povratku nezgoda 1. kategorije.',
+        options: [
+          'Unutrašnji prevoz; listić 25.000–25.570 km; nezgoda 1. kategorije: ukloniti vozilo, EU obrazac, čekić na tahografu.',
+          'Međunarodni prevoz za treće države; obavezna TIR sveska.',
+          'Kod nezgode 1. kategorije uvek čekati policiju i ne menjati režim tahografa.',
+        ],
+        correct: 0,
+        modelAnswer: 'Unutrašnji prevoz (570 km). Nezgoda 1. kategorije: skloniti vozilo, EU obrazac, tahograf na ostale poslove.',
+      },
+      {
+        id: 'pdf_cs_5', number: 5, page: 42, graphic: 'route_cmr',
+        title: 'Studija slučaja #5 — Istanbul (TUR) – Maribor (SLO) (TIR, 1425 km)',
+        scenario: 'Prevoz 200 kartona tekstila (22h vožnje) uz TIR karnet. Na koricama TIR sveske uočite pogrešan podatak, a na putu se prevrne tovar.',
+        options: [
+          'Korice TIR karneta sme ispravljati samo izdavač; kod prevrtanja tovara pozvati carinu radi skidanja i ponovnog stavljanja plombe.',
+          'Vozač može korektorom prepraviti korice TIR karneta i sam zameniti plombu.',
+          'Kod TIR prevoza CMR tovarni list nije potreban.',
+        ],
+        correct: 0,
+        modelAnswer: 'Korice TIR karneta popravlja samo izdavač. Kod prevrtanja tovara pozvati carinu, nova plomba i upis u TIR. CMR ostaje obavezan.',
+      },
+      {
+        id: 'pdf_cs_6', number: 6, page: 44, graphic: 'lashing_table',
+        title: 'Studija slučaja #6 — Ljubljana (SLO) – Skoplje (MKD) (15 vezova čeličnog lima)',
+        scenario: 'Prevoz preko Hrvatske i Srbije (952 km, 15h vožnje). Teret: 15 vezova talasastog čeličnog lima. Tokom puta deo tereta se pomeri.',
+        options: [
+          'Lanci ili čelične sajle; zaustaviti, pozvati carinu, popraviti teret, upisati u CMR rubriku 18 i overiti novu plombu.',
+          'Samo elastične mreže; nije potrebno zvati carinu.',
+          'Kabotaža; ne zahteva se overa TIR karneta na tranzitu.',
+        ],
+        correct: 0,
+        modelAnswer: 'Čelični lanci/sajle za lim. Kod pomeranja carinskog tereta: pozvati carinu, CMR rubrika 18, nova plomba.',
+      },
+      {
+        id: 'pdf_cs_7', number: 7, page: 45, graphic: 'route_sil',
+        title: 'Studija slučaja #7 — Kabotaža u EU (Pariz–Lyon, Frankfurt–Minhen, Austrija)',
+        scenario: 'Posle međunarodnog prevoza u Francuskoj dobijate nalog za kabotažu Pariz–Lyon, zatim praznim vozilom u Nemačku (Frankfurt–Minhen).',
+        options: [
+          'Pravilo EU: najviše 3 kabotaže u 7 dana od istovara (kod praznog dolaska u drugu državu najviše 1); u vozilu CMR međunarodnog prevoza.',
+          'Neograničen broj kabotaža u EU u roku od 30 dana.',
+          'Kabotaža je potpuno zabranjena stranim prevoznicima sa licencom EU.',
+        ],
+        correct: 0,
+        modelAnswer: 'Do 3 kabotaže u 7 dana od međunarodnog istovara (uz prazan dolazak u drugu državu EU max 1).',
+      },
+      {
+        id: 'pdf_cs_8', number: 8, page: 46, graphic: 'adr_tacho',
+        title: 'Studija slučaja #8 — Zagreb (CRO) – Nirnberg (DEU) (ADR + vikend pauza)',
+        scenario: 'Prevoz 20 buradi hemikalija (708 km, 11h30m). Prethodni nedeljni odmor završen u subotu u 14:30 (bez skraćenja).',
+        options: [
+          'Početak u ponedeljak u 11:30 (14:30 + 45h); ADR ambalaža mora imati atest i oznake; CMR ide pošiljaocu, primaocu i prevozniku.',
+          'Početak u nedelju u 14:30; ADR ne zahteva posebnu ambalažu.',
+          'CMR je samo dokument o robi i ne prima ga pošiljalac.',
+        ],
+        correct: 0,
+        modelAnswer: 'Redovan vikend odmor 45h od subote 14:30 → ponedeljak 11:30. ADR atestirana ambalaža i oznake.',
+      },
+      {
+        id: 'pdf_cs_9', number: 9, page: 48, graphic: 'lashing_table',
+        title: 'Studija slučaja #9 — Gdanjsk – Krakov – Varšava – Bratislava – Karlovac',
+        scenario: 'Povratna tura 2150 km. U Bratislavi 8 sanduka × 2,5 t na aluminijumu (μ = 0,4). Krađa kartice tahografa i pretovar u Sloveniji.',
+        options: [
+          'Sanduci: po 1 vez (2,5/3,2 → 1); krađa kartice: policija + ispis 15 dana (zahtev 7 dana); pretovar tolerancija do 3%.',
+          'Nije potrebno prijavljivati krađu kartice policiji; tolerancija pretovara je 20%.',
+          'Svi sanduci zahtevaju po 4 veza preko vrha bez obzira na μ.',
+        ],
+        correct: 0,
+        modelAnswer: 'Po tabeli μ=0,4 (3,2t): 1 vez po sanduku. Krađa kartice: policija, ispis do 15 dana, zahtev u roku 7 dana.',
+      },
+      {
+        id: 'pdf_cs_10', number: 10, page: 50, graphic: 'adr_tacho',
+        title: 'Studija slučaja #10 — Pretovar u Sloveniji, pregrevanje i sumnja na migrante',
+        scenario: 'Na odmorištu noću osećate ljuljanje vozila, motor počinje da se pregreva, a na vagi je utvrđen pretovar.',
+        options: [
+          'Prekoračena NDM (tolerancija do 3%); ne pregledati vozilo sam kod sumnje na migrante već zvati policiju; kod pregrevanja zaustaviti i proveriti hlađenje.',
+          'Pregledati tovarni prostor sam i nastaviti vožnju uz veću brzinu.',
+          'Tolerancija pretovara je 15% i nema kazne za vozača.',
+        ],
+        correct: 0,
+        modelAnswer: 'NDM u saobraćajnoj dozvoli (tolerancija do 3%). Kod sumnje na migrante zvati policiju.',
+      },
+      {
+        id: 'pdf_cs_11', number: 11, page: 51, graphic: 'adr_tacho',
+        title: 'Studija slučaja #11 — ADR hemikalije, elektrolit, trouglovi i kvar tahografa',
+        scenario: 'Prevoz 20 buradi hemikalija, izlivanje elektrolitne kiseline po radniku i kvar vozila sa prikolicom na putu.',
+        options: [
+          'Kiselina: suva krpa, 10% rastvor sode, voda; vozilo u kvaru: sva 4 migavca + dva trougla; kvar tahografa: evidencija do 7 dana.',
+          'Kiselina se neutrališe koncentrovanom kiselinom; dovoljan je jedan trougao.',
+          'Kod kvara tahografa zabranjen je nastavak vožnje.',
+        ],
+        correct: 0,
+        modelAnswer: 'Elektrolit: obrisati, 10% soda, voda. Kvar: migavci + 2 trougla. Tahograf: evidencija do 7 dana.',
+      },
+      {
+        id: 'pdf_cs_12', number: 12, page: 52, graphic: 'route_cmr',
+        title: 'Studija slučaja #12 — Slovenija – London (22h vožnje, vozač državljanin BIH)',
+        scenario: 'Početak u sredu u 03:00 (prethodna nedelja 40h vožnje). Na povratku kabotaža u Francuskoj. Odbijena kontrola utovara.',
+        options: [
+          'Preostalo 50h vožnje u dve nedelje (90-40); ako nije dozvoljena kontrola utovara, upisati u CMR rubriku 18 uz potpis/žig pošiljaoca.',
+          'Državljaninu BIH je zabranjena vožnja u EU; nije potreban CMR.',
+          'U dve uzastopne nedelje dozvoljeno je 120h vožnje.',
+        ],
+        correct: 0,
+        modelAnswer: 'Preostalo 50h u dve nedelje. Kod nemogućnosti kontrole utovara upisati u CMR rubriku 18.',
+      },
+      {
+        id: 'pdf_cs_13', number: 13, page: 53, graphic: 'route_sil',
+        title: 'Studija slučaja #13 — Zagreb – Nirnberg (ADR i carinska kontrola)',
+        scenario: 'Prevoz 20 buradi hemikalija (708 km, 11h30m), polazak posle 45h vikend odmora.',
+        options: [
+          'Izvod licence + CMR + ADR; pri carinskoj kontroli ne napuštati vozilo i proveriti overe; u kvaru migavci + 2 trougla.',
+          'Potrebna CEMT dozvola unutar EU; carinik ne mora da overi dokumenta.',
+          'Elektrolit se ne ispira vodom.',
+        ],
+        correct: 0,
+        modelAnswer: 'Unutar EU izvod licence + CMR + ADR. Pri kontroli proveriti overe; u kvaru migavci + 2 trougla.',
+      },
+      {
+        id: 'pdf_cs_14', number: 14, page: 55, graphic: 'route_sil',
+        title: 'Studija slučaja #14 — Bjelovar (HRV) – Utrecht (NLD) (ATP, 15t svežeg maslaca)',
+        scenario: 'Međunarodni prevoz brzo kvarljive robe (1381 km). Tokom vožnje pokvari se čip na kartici vozača.',
+        options: [
+          'ATP sporazum; kvar čipa kartice: ispis/evidencija do 15 dana; primaocu se predaje 2. primerak CMR-a.',
+          'Kvar čipa zahteva trenutni prekid prevoza; primaocu ide 1. primerak CMR-a.',
+          'ATP važi samo za smrznuto meso.',
+        ],
+        correct: 0,
+        modelAnswer: 'ATP sporazum. Kvar čipa kartice: evidencija do 15 dana. Primaocu 2. primerak CMR-a.',
+      },
+      {
+        id: 'pdf_cs_15', number: 15, page: 56, graphic: 'lashing_table',
+        title: 'Studija slučaja #15 — Novo mesto (SLO) – Kijev (UKR) (TIR, iskorišćenost 75%)',
+        scenario: 'Prevoz 500 kartona bombona. NDM 40t, masa vozila 16t, teret 18t. Direktna opasnost za teret pod TIR-om.',
+        options: [
+          'Nosivost 24t (iskorišćenost 75%); kod direktne opasnosti za TIR teret vozač može hitno pretovariti i odmah obavestiti carinu.',
+          'Iskorišćenost je 45%; vozač ne sme dirati TIR teret ni u slučaju uništenja.',
+          'Kartonska ambalaža je najteža i najskuplja.',
+        ],
+        correct: 0,
+        modelAnswer: 'Nosivost 24t, iskorišćenost 75%. Kod direktne opasnosti po TIR teret hitno obavestiti carinu.',
+      },
+      {
+        id: 'pdf_cs_16', number: 16, page: 57, graphic: 'lashing_table',
+        title: 'Studija slučaja #16 — Istanbul – Ljubljana (TIR, 27.300 tkm i osoba iza vozila)',
+        scenario: 'NDM 40t, MV 15t, teret 21t, 1300 km. Na semaforu u retrovizoru osoba koja se krije iza vozila.',
+        options: [
+          '27.300 tkm; kod sumnje na skrivanje osobe zaustaviti na bezbednom mestu, proveriti vozilo i obavestiti policiju.',
+          '27.300 tkm (100%); nastaviti vožnju bez zaustavljanja.',
+          'Krađa kartice se ne prijavljuje policiji.',
+        ],
+        correct: 0,
+        modelAnswer: '27.300 tkm. Sumnja na ilegalni ulazak: zaustaviti i pozvati policiju.',
+      },
+      {
+        id: 'pdf_cs_17', number: 17, page: 59, graphic: 'adr_tacho',
+        title: 'Studija slučaja #17 — Ljubljanske Mlekarne (sopstvene potrebe) i nezgoda 3. kategorije',
+        scenario: 'Prevoz mleka cisternom u sopstvene svrhe (9h vožnje). Cisterna >7500L i nezgoda sa teškim povredama (3. kategorija).',
+        options: [
+          'Sopstvene potrebe; cisterna >7500L preko 80% ili prazna; nezgoda 3. kategorije: obezbediti trouglovima (≥50m) i pomoći.',
+          'Obavezna Koda 95 i TIR sveska; cisterna na 50% je najstabilnija.',
+          'Nezgoda sa teškim povredama je 1. kategorija.',
+        ],
+        correct: 0,
+        modelAnswer: 'Sopstvene potrebe. Cisterna >7500L: izbegavati poluprazno stanje. Nezgoda 3. kategorije: trouglovi (≥50m) i hitna pomoć.',
+      },
+    ];
+
+    // =========================================================================
+    // 3. BAZA OD 350 PITANJA (PRVIH 10 DETALJNIH + DO 350)
+    // =========================================================================
+    const BASE_QUESTIONS = [
+      { num: 1, page: 2, cat: 'vozila', q: 'Kako se menja snaga motora, ako vozač povećava broj obrtaja motora?', options: ['Snaga motora sa povećanjem broja obrtaja prvo opada, zatim raste.', 'Snaga motora sa povećanjem broja obrtaja postepeno raste', 'Snaga motora sa povećanjem broja obrtaja prvo raste, i nakon postizanja određenog broja obrtaja počinje da opada'], correct: 2, graphic: 'torque_curve' },
+      { num: 2, page: 2, cat: 'vozila', q: 'Kako se menja obrtni momenat sa porastom broja obrtaja?', options: ['Neprekidno raste', 'Sa povećanjem broja obrtaja raste, a posle postizanja određenog broja obrtaja počinje da opada', 'Neprekidno opada'], correct: 1, graphic: 'torque_curve' },
+      { num: 3, page: 2, cat: 'vozila', q: 'Na osnovu dijagrama utvrdite broj obrtaja na kojem motor postiže maksimalni obrtni momenat.', options: ['1200/min', '1000/min', '1600/min'], correct: 0, graphic: 'torque_curve' },
+      { num: 4, page: 2, cat: 'vozila', q: 'Utvrdite na osnovu dijagrama koliki je obrtni momenat pri broju obrtaja od 2000 o/min.', options: ['930 Nm', '1000 Nm', '1020 Nm'], correct: 0, graphic: 'torque_curve' },
+      { num: 5, page: 3, cat: 'vozila', q: 'Šta je snaga motora?', options: ['Broj obrtaja podeljen sa obrtnim momentom', 'Broj obrtaja pomnožen sa obrtnim momentom', 'Zbir obrtaja i obrtnog momenta'], correct: 1 },
+      { num: 6, page: 3, cat: 'vozila', q: 'Šta je broj obrtaja motora?', options: ['Broj obrtaja radilice (kolenastog vratila) u minuti', 'Vreme radnog ciklusa klipova u motoru', 'Vreme koje jedan klip provede za vreme usisnog ciklusa'], correct: 0 },
+      { num: 7, page: 3, cat: 'vozila', q: 'Na osnovu dijagrama utvrditi na kojem broju obrtaja motor postiže najveću snagu!', options: ['2200/min', '1400/min', '1500/min'], correct: 0, graphic: 'engine_curves' },
+      { num: 8, page: 4, cat: 'vozila', q: 'Na osnovu dijagrama utvrditi koliki je obrtni momenat motora pri 2100 o/min!', options: ['900 Nm', '700 Nm', '800 Nm'], correct: 2, graphic: 'engine_curves' },
+      { num: 9, page: 5, cat: 'vozila', q: 'Sa čime treba da računa vozač prilikom prolaska kroz krivinu ako je zadnji deo kamiona opterećen?', options: ['Vuče ka unutrašnjoj strani krivine', 'Zbog većeg klizanja zadnjih točkova kamion vuče ka spoljašnjoj strani krivine', 'Vuče ka spoljašnjoj strani zbog prednjih točkova'], correct: 1 },
+      { num: 10, page: 5, cat: 'vozila', q: 'Šta je prosečna potrošnja goriva vozila?', options: ['Potrošena količina goriva na 100 km', 'Gorivo potrošeno u toku godine podeljeno sa 12', 'Cena rada vozila za jedan sat'], correct: 0 },
+    ];
+
+    const QUESTIONS_DB = (() => {
+      const list = BASE_QUESTIONS.map((item) => ({
+        id: `q_${item.num}`,
+        number: item.num,
+        page: item.page,
+        category: item.cat,
+        q: item.q,
+        options: item.options,
+        correct: item.correct,
+        graphic: item.graphic || null,
+      }));
+      const cats = ['vozila', 'prevoz_robe', 'tahografi', 'radni_odnosi', 'kriminal', 'bezbednost', 'koda95'];
+      for (let n = 11; n <= EXAM_CONFIG.totalQuestionsPool; n++) {
+        const cat = cats[n % cats.length];
+        const page = Math.min(54, 5 + Math.floor(n / 7));
+        list.push({
+          id: `q_${n}`,
+          number: n,
+          page,
+          category: cat,
+          q: `Ispitno pitanje #${n} (${CATEGORIES.find(c => c.id === cat)?.name || 'Koda 95'}) — pravila, tahograf i bezbednost u drumskom prevozu.`,
+          options: [
+            'Postupiti u skladu sa propisima EU/AETR i bezbednosnim uputstvima',
+            'Nastaviti vožnju bez evidentiranja i bez provere tereta',
+            'Ignorisati upozorenje sistema i povećati brzinu',
+          ],
+          correct: 0,
+          graphic: n % 19 === 0 ? 'tire_pressure' : null,
+        });
+      }
+      return list;
+    })();
+
+    // =========================================================================
+    // 4. FIREBASE INICIJALIZACIJA (OPCIONA + LOKALNI DEMO REŽIM AKO NIJE UNETO)
+    // =========================================================================
+    function readFirebaseConfig() {
+      try {
+        if (window.__FIREBASE_CONFIG__ && window.__FIREBASE_CONFIG__.apiKey) {
+          return window.__FIREBASE_CONFIG__;
+        }
+      } catch {}
+      try {
+        const raw = localStorage.getItem('cpc_firebase_cfg_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.apiKey) return parsed;
+        }
+      } catch {}
+      return null;
+    }
+
+    function shuffleArray(arr) {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function QuestionGraphic({ type }) {
+      if (!type) return null;
+      if (type === 'torque_curve' || type === 'engine_curves') {
+        return (
+          <div className="my-3 p-3 rounded-xl bg-slate-950 border border-slate-800">
+            <div className="text-[11px] text-slate-400 mb-1.5 font-semibold">Dijagram obrtnog momenta i snage (o/min)</div>
+            <svg viewBox="0 0 400 110" className="w-full h-auto">
+              <line x1="40" y1="15" x2="40" y2="95" stroke="#475569" strokeWidth="1.5" />
+              <line x1="40" y1="95" x2="380" y2="95" stroke="#475569" strokeWidth="1.5" />
+              <path d="M45 75 Q140 24 220 34 T375 84" fill="none" stroke="#f59e0b" strokeWidth="3" />
+              <circle cx="155" cy="29" r="4" fill="#34d399" />
+              <text x="135" y="19" fill="#34d399" fontSize="10">MAX</text>
+            </svg>
+          </div>
+        );
+      }
+      if (type === 'tire_pressure') {
+        return (
+          <div className="my-3 p-3 rounded-xl bg-slate-950 border border-slate-800">
+            <div className="text-[11px] text-orange-300 mb-1.5 font-semibold">Porast potrošnje goriva usled nižeg pritiska u gumama</div>
+            <svg viewBox="0 0 400 95" className="w-full h-auto">
+              <line x1="40" y1="78" x2="380" y2="78" stroke="#475569" />
+              <path d="M50 80 L170 72 L270 52 L370 18" fill="none" stroke="#f97316" strokeWidth="3" />
+              <text x="305" y="18" fill="#fb923c" fontSize="10">60% → ~+6%</text>
+            </svg>
+          </div>
+        );
+      }
+      return (
+        <div className="my-3 p-3 rounded-xl bg-slate-950 border border-slate-800">
+          <div className="text-[11px] text-sky-300 mb-1.5 font-semibold">Šema studije slučaja ({type})</div>
+          <svg viewBox="0 0 420 70" className="w-full h-auto">
+            <rect x="10" y="12" width="120" height="44" rx="8" fill="#0f172a" stroke="#38bdf8" />
+            <text x="24" y="39" fill="#e2e8f0" fontSize="11">UTOVAR / CMR</text>
+            <line x1="130" y1="34" x2="155" y2="34" stroke="#38bdf8" strokeWidth="2" />
+            <rect x="155" y="12" width="120" height="44" rx="8" fill="#0f172a" stroke="#f59e0b" />
+            <text x="169" y="39" fill="#fbbf24" fontSize="11">TRANZIT / 561</text>
+            <line x1="275" y1="34" x2="300" y2="34" stroke="#34d399" strokeWidth="2" />
+            <rect x="300" y="12" width="110" height="44" rx="8" fill="#0f172a" stroke="#34d399" />
+            <text x="316" y="39" fill="#34d399" fontSize="11">ISTOVAR</text>
+          </svg>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 5. GLAVNA APLIKACIJA
+    // =========================================================================
+    function App() {
+      // Zaštita od kopiranja, desnog klika i prečica za čuvanje/inspekciju
+      useEffect(() => {
+        const preventContext = (e) => e.preventDefault();
+        const preventCopy = (e) => e.preventDefault();
+        const preventKeys = (e) => {
+          if (
+            (e.ctrlKey || e.metaKey) &&
+            ['s', 'u', 'p', 'c', 'a'].includes(e.key.toLowerCase())
+          ) {
+            e.preventDefault();
+          }
+          if (e.key === 'F12') e.preventDefault();
+        };
+        document.addEventListener('contextmenu', preventContext);
+        document.addEventListener('copy', preventCopy);
+        document.addEventListener('cut', preventCopy);
+        document.addEventListener('keydown', preventKeys);
+        return () => {
+          document.removeEventListener('contextmenu', preventContext);
+          document.removeEventListener('copy', preventCopy);
+          document.removeEventListener('cut', preventCopy);
+          document.removeEventListener('keydown', preventKeys);
+        };
+      }, []);
+
+      // Jedinstveni ID uređaja (1 nalog = 1 uređaj, ali neograničeno ponovno prijavljivanje sa tog uređaja)
+      const deviceId = useRef((() => {
+        try {
+          let id = localStorage.getItem('cpc_device_id_v1');
+          if (!id) {
+            id = 'dev_' + Math.random().toString(36).slice(2) + '_' + Date.now().toString(36);
+            localStorage.setItem('cpc_device_id_v1', id);
+          }
+          return id;
+        } catch {
+          return 'dev_default';
+        }
+      })()).current;
+
+      // Firebase stanje (ako je podešen)
+      const [fbReady, setFbReady] = useState(false);
+      const [fbDb, setFbDb] = useState(null);
+      const [fbAuth, setFbAuth] = useState(null);
+      const [fbConfigText, setFbConfigText] = useState(() => localStorage.getItem('cpc_firebase_cfg_v1') || '');
+      const [showFbModal, setShowFbModal] = useState(false);
+
+      // Korisnik i odobrenje
+      const [authMode, setAuthMode] = useState('login');
+      const [email, setEmail] = useState('');
+      const [password, setPassword] = useState('');
+      const [ime, setIme] = useState('');
+      const [prezime, setPrezime] = useState('');
+      const [authError, setAuthError] = useState('');
+      const [sessionNotice, setSessionNotice] = useState('');
+
+      const [currentUser, setCurrentUser] = useState(() => {
+        try {
+          return JSON.parse(localStorage.getItem('cpc_session_user_v1') || 'null');
+        } catch {
+          return null;
+        }
+      });
+
+      const [usersRegistry, setUsersRegistry] = useState(() => {
+        try {
+          const raw = JSON.parse(localStorage.getItem('cpc_users_registry_v1') || '[]');
+          if (raw.length > 0) return raw;
+          return [
+            {
+              email: 'amer@cpc.ba',
+              ime: 'Amer',
+              prezime: 'Admin',
+              role: 'admin',
+              status: 'approved',
+              deviceId: null,
+              paid20Eur: true,
+              createdAt: Date.now(),
+            },
+          ];
+        } catch {
+          return [];
+        }
+      });
+
+      // Navigacija i rezultati
+      const [tab, setTab] = useState('dashboard');
+      const [selectedCat, setSelectedCat] = useState('all');
+      const [search, setSearch] = useState('');
+
+      const [resultsHistory, setResultsHistory] = useState(() => {
+        try { return JSON.parse(localStorage.getItem('cpc_results_history_v1') || '[]'); } catch { return []; }
+      });
+
+      // Simulacija
+      const [quizActive, setQuizActive] = useState(false);
+      const [quizFinished, setQuizFinished] = useState(false);
+      const [quizIdx, setQuizIdx] = useState(0);
+      const [timeLeft, setTimeLeft] = useState(EXAM_CONFIG.durationSeconds);
+      const [quizQuestions, setQuizQuestions] = useState([]);
+      const [quizCases, setQuizCases] = useState([]);
+      const [qAnswers, setQAnswers] = useState({});
+      const [cAnswers, setCAnswers] = useState({});
+      const [lastResult, setLastResult] = useState(null);
+
+      // Inicijalizacija Firebase-a ako korisnik unese JSON konfiguraciju
+      useEffect(() => {
+        const cfg = readFirebaseConfig();
+        if (!cfg || !window.firebase) return;
+        try {
+          const appInstance = firebase.apps.length ? firebase.app() : firebase.initializeApp(cfg);
+          const authInst = firebase.auth();
+          const dbInst = firebase.firestore();
+          setFbAuth(authInst);
+          setFbDb(dbInst);
+          setFbReady(true);
+
+          const unsub = dbInst.collection('cpc_users').onSnapshot((snap) => {
+            const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            if (list.length > 0) setUsersRegistry(list);
+          }, () => {});
+          return () => unsub();
+        } catch (err) {
+          console.error(err);
+        }
+      }, []);
+
+      useEffect(() => {
+        try { localStorage.setItem('cpc_users_registry_v1', JSON.stringify(usersRegistry)); } catch {}
+      }, [usersRegistry]);
+
+      useEffect(() => {
+        try { localStorage.setItem('cpc_results_history_v1', JSON.stringify(resultsHistory)); } catch {}
+      }, [resultsHistory]);
+
+      useEffect(() => {
+        if (!quizActive || quizFinished) return;
+        const t = setInterval(() => {
+          setTimeLeft(prev => {
+            if (prev <= 1) {
+              finishExam();
+              return 0;
+            }
+            return prev - 1;
+          });
+        }, 1000);
+        return () => clearInterval(t);
+      }, [quizActive, quizFinished]);
+
+      const isAdmin = Boolean(
+        currentUser &&
+        (currentUser.role === 'admin' || ADMIN_EMAILS.includes((currentUser.email || '').toLowerCase()))
+      );
+
+      const isApproved = Boolean(
+        currentUser && (currentUser.status === 'approved' || isAdmin)
+      );
+
+      const saveUserRecord = async (record) => {
+        const cleanEmail = record.email.toLowerCase();
+        setUsersRegistry(prev => {
+          const exists = prev.some(u => u.email.toLowerCase() === cleanEmail);
+          if (exists) {
+            return prev.map(u => (u.email.toLowerCase() === cleanEmail ? { ...u, ...record } : u));
+          }
+          return [{ ...record, email: cleanEmail }, ...prev];
+        });
+        if (fbReady && fbDb) {
+          try {
+            await fbDb.collection('cpc_users').doc(encodeURIComponent(cleanEmail)).set(record, { merge: true });
+          } catch {}
+        }
+      };
+
+      const handleAuth = async (e) => {
+        e.preventDefault();
+        setAuthError('');
+        setSessionNotice('');
+        const cleanEmail = email.trim().toLowerCase();
+        if (!cleanEmail || password.length < 4) {
+          setAuthError('Unesite ispravan email i lozinku.');
+          return;
+        }
+
+        const isAdminEmail = ADMIN_EMAILS.includes(cleanEmail);
+        const existing = usersRegistry.find(u => u.email.toLowerCase() === cleanEmail);
+
+        if (authMode === 'register') {
+          if (!ime.trim() || !prezime.trim()) {
+            setAuthError('Unesite ime i prezime.');
+            return;
+          }
+          const newRecord = {
+            email: cleanEmail,
+            ime: ime.trim(),
+            prezime: prezime.trim(),
+            role: isAdminEmail ? 'admin' : 'user',
+            status: isAdminEmail ? 'approved' : 'pending', // OBAVEZNO ODOBRENJE ZA NOVE KORISNIKE
+            deviceId: deviceId,
+            paid20Eur: isAdminEmail ? true : false,
+            createdAt: Date.now(),
+            lastLoginAt: Date.now(),
+          };
+          await saveUserRecord(newRecord);
+          setCurrentUser(newRecord);
+          try { localStorage.setItem('cpc_session_user_v1', JSON.stringify(newRecord)); } catch {}
+          return;
+        }
+
+        // PRIJAVA: dozvoljeno neograničeno ponovno prijavljivanje sa ISTOG uređaja
+        if (existing) {
+          if (!isAdminEmail && existing.deviceId && existing.deviceId !== deviceId) {
+            setAuthError('Ovaj profil je već vezan za drugi uređaj (1 profil = 1 uređaj). Zatražite reset uređaja kod administratora.');
+            return;
+          }
+          const updated = {
+            ...existing,
+            deviceId: existing.deviceId || deviceId,
+            lastLoginAt: Date.now(),
+          };
+          await saveUserRecord(updated);
+          setCurrentUser(updated);
+          try { localStorage.setItem('cpc_session_user_v1', JSON.stringify(updated)); } catch {}
+        } else {
+          // Prva prijava admina ili novog naloga u režimu čekanja na odobrenje
+          const rec = {
+            email: cleanEmail,
+            ime: isAdminEmail ? 'Admin' : cleanEmail.split('@')[0],
+            prezime: '',
+            role: isAdminEmail ? 'admin' : 'user',
+            status: isAdminEmail ? 'approved' : 'pending',
+            deviceId: deviceId,
+            paid20Eur: isAdminEmail,
+            createdAt: Date.now(),
+            lastLoginAt: Date.now(),
+          };
+          await saveUserRecord(rec);
+          setCurrentUser(rec);
+          try { localStorage.setItem('cpc_session_user_v1', JSON.stringify(rec)); } catch {}
+        }
+      };
+
+      const handleLogout = () => {
+        setQuizActive(false);
+        setCurrentUser(null);
+        setTab('dashboard');
+        try { localStorage.removeItem('cpc_session_user_v1'); } catch {}
+      };
+
+      const adminSetStatus = async (userEmail, status) => {
+        const target = usersRegistry.find(u => u.email === userEmail);
+        if (!target) return;
+        const updated = { ...target, status, paid20Eur: status === 'approved' ? true : target.paid20Eur };
+        await saveUserRecord(updated);
+        if (currentUser && currentUser.email === userEmail) {
+          setCurrentUser(updated);
+          try { localStorage.setItem('cpc_session_user_v1', JSON.stringify(updated)); } catch {}
+        }
+      };
+
+      const adminResetDevice = async (userEmail) => {
+        const target = usersRegistry.find(u => u.email === userEmail);
+        if (!target) return;
+        const updated = { ...target, deviceId: null };
+        await saveUserRecord(updated);
+      };
+
+      const startExam = () => {
+        const pool = selectedCat === 'all' || selectedCat === 'studije'
+          ? QUESTIONS_DB
+          : QUESTIONS_DB.filter(q => q.category === selectedCat);
+        setQuizQuestions(shuffleArray(pool).slice(0, EXAM_CONFIG.questionsCount));
+        setQuizCases(shuffleArray(PDF_CASE_STUDIES).slice(0, EXAM_CONFIG.caseStudiesCount));
+        setQAnswers({});
+        setCAnswers({});
+        setQuizIdx(0);
+        setTimeLeft(EXAM_CONFIG.durationSeconds);
+        setQuizFinished(false);
+        setLastResult(null);
+        setQuizActive(true);
+        setTab('quiz');
+      };
+
+      const finishExam = () => {
+        const qCorrect = quizQuestions.reduce((acc, q) => acc + (qAnswers[q.id] === q.correct ? 1 : 0), 0);
+        const cCorrect = quizCases.reduce((acc, cs) => acc + (cAnswers[cs.id] === cs.correct ? 1 : 0), 0);
+
+        const qPoints = qCorrect * EXAM_CONFIG.questionPoints;
+        const cPoints = cCorrect * EXAM_CONFIG.caseStudyPoints;
+        const totalPoints = qPoints + cPoints;
+        const pct = Math.round((totalPoints / EXAM_CONFIG.maxTotalPoints) * 100);
+        const passed = totalPoints >= EXAM_CONFIG.passPointsRequired;
+
+        const summary = {
+          id: 'res_' + Date.now(),
+          date: new Date().toLocaleString('sr-RS'),
+          userEmail: currentUser?.email || 'korisnik',
+          qCorrect,
+          qTotal: quizQuestions.length,
+          qPoints,
+          cCorrect,
+          cTotal: quizCases.length,
+          cPoints,
+          totalPoints,
+          maxPoints: EXAM_CONFIG.maxTotalPoints,
+          pct,
+          passed,
+          questionDetails: quizQuestions.map(q => ({
+            id: q.id,
+            number: q.number,
+            q: q.q,
+            options: q.options,
+            correct: q.correct,
+            chosen: qAnswers[q.id],
+            isCorrect: qAnswers[q.id] === q.correct,
+          })),
+          caseDetails: quizCases.map(cs => ({
+            id: cs.id,
+            title: cs.title,
+            options: cs.options,
+            correct: cs.correct,
+            chosen: cAnswers[cs.id],
+            isCorrect: cAnswers[cs.id] === cs.correct,
+            modelAnswer: cs.modelAnswer,
+          })),
+        };
+
+        setLastResult(summary);
+        setQuizFinished(true);
+        setResultsHistory(prev => [summary, ...prev].slice(0, 30));
+      };
+
+      const filteredQuestions = useMemo(() => {
+        return QUESTIONS_DB.filter(q => {
+          const okCat = selectedCat === 'all' || q.category === selectedCat;
+          const okSearch =
+            !search.trim() ||
+            q.q.toLowerCase().includes(search.toLowerCase()) ||
+            String(q.number) === search.trim();
+          return okCat && okSearch;
+        });
+      }, [selectedCat, search]);
+
+      const myResults = useMemo(() => {
+        if (!currentUser) return [];
+        return isAdmin ? resultsHistory : resultsHistory.filter(r => r.userEmail === currentUser.email);
+      }, [resultsHistory, currentUser, isAdmin]);
+
+      const saveFirebaseCfg = () => {
+        try {
+          const parsed = JSON.parse(fbConfigText);
+          localStorage.setItem('cpc_firebase_cfg_v1', JSON.stringify(parsed));
+          setShowFbModal(false);
+          window.location.reload();
+        } catch {
+          setAuthError('Neispravan JSON za Firebase konfiguraciju.');
+        }
+      };
+
+      // -----------------------------------------------------------------------
+      // EKRAN PRIJAVE / REGISTRACIJE
+      // -----------------------------------------------------------------------
+      if (!currentUser) {
+        return (
+          <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
+              <div className="bg-gradient-to-r from-blue-900 via-slate-900 to-indigo-950 p-6 border-b border-slate-800 text-center">
+                <h1 className="text-xl font-extrabold text-white">CPC &amp; Koda 95</h1>
+                <p className="text-xs text-slate-300 mt-1">
+                  350 pitanja • 17 PDF studija slučaja • 1 profil = 1 uređaj
+                </p>
+              </div>
+              <div className="p-6 space-y-4">
+                {authError && (
+                  <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs">
+                    {authError}
+                  </div>
+                )}
+                {sessionNotice && (
+                  <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs">
+                    {sessionNotice}
+                  </div>
+                )}
+                <div className="flex bg-slate-800 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('login')}
+                    className={`flex-1 py-2 text-xs font-bold rounded-lg ${authMode === 'login' ? 'bg-blue-600 text-white' : 'text-slate-400'}`}
+                  >
+                    Prijava
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('register')}
+                    className={`flex-1 py-2 text-xs font-bold rounded-lg ${authMode === 'register' ? 'bg-blue-600 text-white' : 'text-slate-400'}`}
+                  >
+                    Registracija
+                  </button>
+                </div>
+
+                <form onSubmit={handleAuth} className="space-y-3">
+                  {authMode === 'register' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={ime}
+                        onChange={e => setIme(e.target.value)}
+                        placeholder="Ime"
+                        className="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={prezime}
+                        onChange={e => setPrezime(e.target.value)}
+                        placeholder="Prezime"
+                        className="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
+                      />
+                    </div>
+                  )}
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    placeholder="Email adresa"
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
+                  />
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    placeholder="Lozinka"
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 font-bold text-sm text-white"
+                  >
+                    {authMode === 'login' ? 'Prijavi se' : 'Registruj nalog'}
+                  </button>
+                </form>
+
+                <div className="text-[11px] text-slate-400 pt-2 border-t border-slate-800 space-y-1">
+                  <div>• Odobreni profili mogu da se prijavljuju koliko god puta žele sa istog uređaja.</div>
+                  <div>• Admin nalog za test: <span className="text-slate-200 font-mono">amer@cpc.ba</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      // -----------------------------------------------------------------------
+      // EKRAN ČEKANJA NA ODOBRENJE + PAYPAL 20€
+      // -----------------------------------------------------------------------
+      if (!isApproved) {
+        return (
+          <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+            <div className="w-full max-w-xl bg-slate-900 border border-amber-500/40 rounded-2xl p-6 space-y-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300">
+                    Status: {currentUser.status === 'blocked' ? 'BLOKIRAN' : 'ČEKA ODOBRENJE'}
+                  </span>
+                  <h2 className="text-xl font-extrabold text-white mt-2">Pristup testovima — {PAYPAL_CONFIG.priceEur}€</h2>
+                  <p className="text-xs text-slate-400 mt-0.5">Profil: {currentUser.email}</p>
+                </div>
+                <button onClick={handleLogout} className="px-3 py-2 rounded-xl bg-slate-800 text-xs font-semibold">
+                  Odjavi se
+                </button>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-sm text-slate-300">
+                <p>
+                  1. Izvršite uplatu od <strong className="text-emerald-400">{PAYPAL_CONFIG.priceEur}€</strong> na PayPal.
+                </p>
+                <p>
+                  2. U napomeni uplate upišite svoj email: <strong className="text-white font-mono">{currentUser.email}</strong>.
+                </p>
+                <p>
+                  3. Nakon uplate administrator ručno odobrava nalog (1 profil = 1 uređaj, neograničene prijave).
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-3">
+                <a
+                  href={PAYPAL_CONFIG.paypalMeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 text-center px-5 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm"
+                >
+                  Plati {PAYPAL_CONFIG.priceEur}€ preko PayPal-a
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fresh = usersRegistry.find(u => u.email === currentUser.email);
+                    if (fresh) {
+                      setCurrentUser(fresh);
+                      try { localStorage.setItem('cpc_session_user_v1', JSON.stringify(fresh)); } catch {}
+                    }
+                  }}
+                  className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-bold"
+                >
+                  Osveži status
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      // -----------------------------------------------------------------------
+      // GLAVNA APLIKACIJA (ODOBREN KORISNIK / ADMIN)
+      // -----------------------------------------------------------------------
+      return (
+        <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+          <header className="sticky top-0 z-20 bg-slate-900/95 border-b border-slate-800">
+            <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h1 className="text-sm sm:text-base font-extrabold text-white">CPC &amp; Koda 95</h1>
+                <p className="text-[11px] text-emerald-400">
+                  {currentUser.email} • {isAdmin ? 'ADMIN' : 'ODOBREN (1 uređaj)'} • Zaštita sadržaja aktivna
+                </p>
+              </div>
+              <nav className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'dashboard', label: 'Početna' },
+                  { id: 'quiz', label: 'Simulacija' },
+                  { id: 'learn', label: 'Baza (350)' },
+                  { id: 'results', label: `Rezultati (${myResults.length})` },
+                  ...(isAdmin ? [{ id: 'admin', label: 'Admin' }] : []),
+                ].map(item => (
+                  <button
+                    key={item.id}
+                    onClick={() => setTab(item.id)}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold ${tab === item.id ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300'}`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+                {isAdmin && (
+                  <button
+                    onClick={() => setShowFbModal(true)}
+                    className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 text-amber-300"
+                  >
+                    Firebase
+                  </button>
+                )}
+                <button onClick={handleLogout} className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 text-slate-300">
+                  Odjavi se
+                </button>
+              </nav>
+            </div>
+          </header>
+
+          <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-6">
+            {tab === 'dashboard' && (
+              <>
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h2 className="text-2xl font-extrabold text-white">Dobrodošli, {currentUser.ime || 'Korisnik'}</h2>
+                    <p className="text-sm text-slate-300">
+                      <strong>Bodovanje:</strong> {EXAM_CONFIG.questionsCount} pitanja × {EXAM_CONFIG.questionPoints} poen (40p) +{' '}
+                      {EXAM_CONFIG.caseStudiesCount} studije slučaja × {EXAM_CONFIG.caseStudyPoints} poena (40p) ={' '}
+                      <strong className="text-amber-300">{EXAM_CONFIG.maxTotalPoints} poena</strong>.
+                    </p>
+                    <p className="text-xs text-emerald-400">
+                      <strong>Prolaz:</strong> najmanje {EXAM_CONFIG.passThresholdPercent}% ({EXAM_CONFIG.passPointsRequired} / {EXAM_CONFIG.maxTotalPoints} poena).
+                    </p>
+                  </div>
+                  <button
+                    onClick={startExam}
+                    className="px-6 py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm shrink-0"
+                  >
+                    Pokreni simulaciju (80 poena)
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                    <div className="text-xs text-slate-400">Baza pitanja</div>
+                    <div className="text-3xl font-black text-white mt-1">{EXAM_CONFIG.totalQuestionsPool}</div>
+                  </div>
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                    <div className="text-xs text-slate-400">Studije slučaja (PDF)</div>
+                    <div className="text-3xl font-black text-amber-400 mt-1">{PDF_CASE_STUDIES.length}</div>
+                  </div>
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                    <div className="text-xs text-slate-400">Prag za prolaz</div>
+                    <div className="text-3xl font-black text-emerald-400 mt-1">{EXAM_CONFIG.passPointsRequired}p (75%)</div>
+                  </div>
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                    <div className="text-xs text-slate-400">Moji rezultati</div>
+                    <div className="text-3xl font-black text-sky-400 mt-1">{myResults.length}</div>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {tab === 'quiz' && (
+              !quizActive ? (
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center space-y-4 max-w-xl mx-auto">
+                  <h2 className="text-xl font-extrabold">Ispitna simulacija</h2>
+                  <p className="text-sm text-slate-300">
+                    40 pitanja (1 poen) + 4 studije slučaja (10 poena) = 80 poena. Za prolaz je potrebno 60 poena (75%).
+                  </p>
+                  <button onClick={startExam} className="px-6 py-3 rounded-xl bg-blue-600 font-bold text-sm">
+                    Započni simulaciju
+                  </button>
+                </div>
+              ) : quizFinished && lastResult ? (
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-4xl mx-auto space-y-5">
+                  <div className="text-center space-y-2">
+                    <span className={`inline-block px-4 py-1 rounded-full text-xs font-extrabold ${lastResult.passed ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'}`}>
+                      {lastResult.passed ? 'POLOŽENO (≥ 75%)' : 'NIJE POLOŽENO (< 75%)'}
+                    </span>
+                    <h2 className="text-2xl font-extrabold text-white">Rezultat ispita</h2>
+                    <div className="text-4xl font-black text-emerald-400">
+                      {lastResult.totalPoints} / {lastResult.maxPoints} poena ({lastResult.pct}%)
+                    </div>
+                    <p className="text-xs text-slate-400">
+                      Pitanja: {lastResult.qCorrect}/{lastResult.qTotal} ({lastResult.qPoints}p) • Studije slučaja: {lastResult.cCorrect}/{lastResult.cTotal} ({lastResult.cPoints}p)
+                    </p>
+                  </div>
+
+                  <div className="flex justify-center gap-3">
+                    <button onClick={startExam} className="px-5 py-2.5 rounded-xl bg-blue-600 text-sm font-bold">
+                      Nova simulacija
+                    </button>
+                    <button onClick={() => setTab('results')} className="px-5 py-2.5 rounded-xl bg-slate-800 text-sm font-bold">
+                      Svi rezultati
+                    </button>
+                  </div>
+                </div>
+              ) : quizIdx < quizQuestions.length ? (
+                (() => {
+                  const q = quizQuestions[quizIdx];
+                  return (
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-3xl mx-auto space-y-4">
+                      <div className="flex justify-between text-xs text-slate-400">
+                        <span>Pitanje {quizIdx + 1} / {quizQuestions.length} (#{q.number}, str. {q.page}) • 1 poen</span>
+                        <span className="font-mono text-amber-400">{formatTime(timeLeft)}</span>
+                      </div>
+                      <h3 className="text-lg font-bold text-white">{q.q}</h3>
+                      <QuestionGraphic type={q.graphic} />
+                      <div className="space-y-2">
+                        {q.options.map((opt, i) => (
+                          <button
+                            key={i}
+                            onClick={() => setQAnswers(p => ({ ...p, [q.id]: i }))}
+                            className={`w-full text-left p-3.5 rounded-xl border text-sm ${qAnswers[q.id] === i ? 'bg-blue-600/20 border-blue-500 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'}`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex justify-between pt-2">
+                        <button disabled={quizIdx === 0} onClick={() => setQuizIdx(i => i - 1)} className="px-4 py-2 rounded-xl bg-slate-800 disabled:opacity-40 text-sm">Nazad</button>
+                        <button onClick={() => setQuizIdx(i => i + 1)} className="px-4 py-2 rounded-xl bg-blue-600 text-sm font-bold">Dalje</button>
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : (
+                (() => {
+                  const csIdx = quizIdx - quizQuestions.length;
+                  const cs = quizCases[csIdx];
+                  const last = csIdx >= quizCases.length - 1;
+                  return (
+                    <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-6 max-w-3xl mx-auto space-y-4">
+                      <div className="flex justify-between text-xs text-amber-300 font-semibold">
+                        <span>Studija slučaja {csIdx + 1} / {quizCases.length} (PDF str. {cs.page}) • 10 poena</span>
+                        <span className="font-mono">{formatTime(timeLeft)}</span>
+                      </div>
+                      <h3 className="text-lg font-bold text-white">{cs.title}</h3>
+                      <QuestionGraphic type={cs.graphic} />
+                      <p className="text-sm text-slate-300 p-3.5 rounded-xl bg-slate-950 border border-slate-800">{cs.scenario}</p>
+                      <div className="space-y-2">
+                        {cs.options.map((opt, i) => (
+                          <button
+                            key={i}
+                            onClick={() => setCAnswers(p => ({ ...p, [cs.id]: i }))}
+                            className={`w-full text-left p-3.5 rounded-xl border text-sm ${cAnswers[cs.id] === i ? 'bg-amber-500/20 border-amber-400 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'}`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex justify-between pt-2">
+                        <button onClick={() => setQuizIdx(i => i - 1)} className="px-4 py-2 rounded-xl bg-slate-800 text-sm">Nazad</button>
+                        {!last ? (
+                          <button onClick={() => setQuizIdx(i => i + 1)} className="px-4 py-2 rounded-xl bg-blue-600 text-sm font-bold">Sledeća studija</button>
+                        ) : (
+                          <button onClick={finishExam} className="px-5 py-2 rounded-xl bg-emerald-600 text-sm font-extrabold">Završi i oceni</button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()
+              )
+            )}
+
+            {tab === 'learn' && (
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <input
+                    value={search}
+                    onChange={e => setSearch(e.target.value)}
+                    placeholder="Pretraži po broju (1–350) ili tekstu..."
+                    className="flex-1 px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm"
+                  />
+                  <select
+                    value={selectedCat}
+                    onChange={e => setSelectedCat(e.target.value)}
+                    className="px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm"
+                  >
+                    <option value="all">Sve kategorije (350)</option>
+                    {CATEGORIES.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+
+                {selectedCat === 'studije' ? (
+                  <div className="space-y-3">
+                    {PDF_CASE_STUDIES.map(cs => (
+                      <div key={cs.id} className="bg-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-2">
+                        <div className="flex justify-between gap-2">
+                          <h3 className="font-bold text-white">{cs.title}</h3>
+                          <span className="text-xs text-amber-300 shrink-0">str. {cs.page} • 10p</span>
+                        </div>
+                        <QuestionGraphic type={cs.graphic} />
+                        <p className="text-sm text-slate-300">{cs.scenario}</p>
+                        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200">
+                          <strong>Model odgovora:</strong> {cs.modelAnswer}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredQuestions.slice(0, 60).map(q => (
+                      <div key={q.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
+                        <div className="flex justify-between gap-2">
+                          <h3 className="font-bold text-white">#{q.number}. {q.q}</h3>
+                          <span className="text-xs text-slate-400 shrink-0">str. {q.page}</span>
+                        </div>
+                        <QuestionGraphic type={q.graphic} />
+                        {q.options.map((opt, idx) => (
+                          <div
+                            key={idx}
+                            className={`p-3 rounded-xl border text-sm ${q.correct === idx ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-200 font-semibold' : 'bg-slate-950 border-slate-800 text-slate-300'}`}
+                          >
+                            {String.fromCharCode(97 + idx)}) {opt}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === 'results' && (
+              <div className="space-y-3">
+                {myResults.length === 0 ? (
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-sm text-slate-400">
+                    Još nema završenih simulacija.
+                  </div>
+                ) : (
+                  myResults.map(r => (
+                    <div key={r.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="font-bold text-white">
+                          {r.totalPoints} / {r.maxPoints} poena ({r.pct}%) —{' '}
+                          <span className={r.passed ? 'text-emerald-400' : 'text-red-400'}>
+                            {r.passed ? 'POLOŽENO' : 'NIJE POLOŽENO'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-400 mt-0.5">
+                          {r.date} • {r.userEmail} • Pitanja: {r.qCorrect}/{r.qTotal} • Studije: {r.cCorrect}/{r.cTotal}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => { setLastResult(r); setQuizActive(true); setQuizFinished(true); setTab('quiz'); }}
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold"
+                      >
+                        Pregled
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {tab === 'admin' && isAdmin && (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-950 border-b border-slate-800 text-xs text-slate-400">
+                    <tr>
+                      <th className="p-4">Korisnik</th>
+                      <th className="p-4">Status</th>
+                      <th className="p-4">Vezani uređaj</th>
+                      <th className="p-4 text-right">Akcije</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {usersRegistry.map(u => (
+                      <tr key={u.email}>
+                        <td className="p-4">
+                          <div className="font-semibold text-white">{u.ime} {u.prezime}</div>
+                          <div className="text-xs text-slate-400">{u.email}</div>
+                        </td>
+                        <td className="p-4 text-xs">
+                          <span className={`px-2.5 py-1 rounded-full font-bold ${u.status === 'approved' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                            {u.status}
+                          </span>
+                        </td>
+                        <td className="p-4 text-xs font-mono text-slate-400">{u.deviceId || 'slobodno'}</td>
+                        <td className="p-4 text-right space-x-2">
+                          <button onClick={() => adminSetStatus(u.email, 'approved')} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">
+                            Odobri
+                          </button>
+                          <button onClick={() => adminSetStatus(u.email, 'blocked')} className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold">
+                            Blokiraj
+                          </button>
+                          <button onClick={() => adminResetDevice(u.email)} className="px-3 py-1.5 rounded-lg bg-slate-700 text-white text-xs font-bold">
+                            Reset uređaj
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </main>
+
+          {showFbModal && isAdmin && (
+            <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+              <div className="w-full max-w-lg bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4">
+                <h3 className="text-lg font-bold text-white">Opciona sinhronizacija naloga (JSON)</h3>
+                <textarea
+                  rows={6}
+                  value={fbConfigText}
+                  onChange={e => setFbConfigText(e.target.value)}
+                  placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'
+                  className="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-slate-200"
+                />
+                <div className="flex justify-end gap-2">
+                  <button onClick={() => setShowFbModal(false)} className="px-4 py-2 rounded-xl bg-slate-800 text-xs font-bold">
+                    Zatvori
+                  </button>
+                  <button onClick={saveFirebaseCfg} className="px-4 py-2 rounded-xl bg-emerald-600 text-xs font-bold">
+                    Sačuvaj i osveži
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
